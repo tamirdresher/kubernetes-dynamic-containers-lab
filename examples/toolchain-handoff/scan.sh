@@ -11,5 +11,5 @@ gitleaks dir /workspace --no-banner --redact --report-format json --report-path 
 test "$(tr -d '[:space:]' < /results/gitleaks.json)" = '[]'
 echo SCANNER_READ_BUILD_AND_BROWSER_MARKERS
 cat /workspace/site.sha256
-cat /results/gitleaks.json
+printf '%s\n' "$(cat /results/gitleaks.json)"
 echo GITLEAKS_DEFENSIVE_STATIC_SCAN_PASS

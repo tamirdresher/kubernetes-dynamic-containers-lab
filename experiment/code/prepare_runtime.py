@@ -14,9 +14,9 @@ FILES = [
 ] + [("windows/amd64", "kubectl.exe")]
 
 
-def fetch(item):
+def fetch(item, binaries=ROOT / "local" / "binaries"):
     platform, name = item
-    directory = ROOT / "local" / "binaries" / platform
+    directory = binaries / platform
     directory.mkdir(parents=True, exist_ok=True)
     url = f"https://dl.k8s.io/release/{VERSION}/bin/{platform}/{name}"
     expected = urllib.request.urlopen(url + ".sha256", timeout=60).read().decode().strip()

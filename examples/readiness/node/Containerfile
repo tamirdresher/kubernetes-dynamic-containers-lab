@@ -1,0 +1,7 @@
+FROM docker.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+COPY kubeadm kubelet kubectl /usr/bin/
+RUN chmod 0755 /usr/bin/kubeadm /usr/bin/kubelet /usr/bin/kubectl \
+    && printf v1.38.0 > /kind/version \
+    && kubelet --version \
+    && kubeadm version -o short \
+    && kubectl version --client

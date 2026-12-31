@@ -1,132 +1,69 @@
-# Three toolchains, one workspace: fixture and wiring outline
+# Three toolchains, one workspace
 
-These are the small workload inputs from one successful local demonstration:
-**.NET build → real Playwright/Chromium test → defensive Gitleaks static scan**.
-They are a **fixture and outline, not a turnkey cluster harness**.
+Build an HTML page, remove the build container, then click a button on that
+same page in Chromium. A third container checks what both predecessors left
+behind. Only the keeper is present for all three steps.
 
-For environment preparation, version/gate verification, image loading and
-ownership-aware operations, use the companion's
-[existing lab guide](../../experiment/code/README.md).
-That guide describes its historical experiments; use its safety procedures, not
-its benchmark commands or historical resource identities, for a separately
-authorized handoff demonstration.
+## Run it
 
-## Included files
+Follow the [Windows, kind and Podman prerequisites](../../README.md#quick-start).
+You'll also need Node.js with npm on `PATH` and an approved HTTPS npm
+registry that serves `playwright-core@1.57.0`. Use your normal host-side
+registry authentication, not credentials in the URL. Run from the repository
+root in PowerShell:
 
-| File | Purpose |
-|---|---|
-| `Program.cs`, `Fixture.csproj` | Tiny package-free .NET 10 console program that writes harmless HTML and a marker |
-| `NuGet.Config` | Clears external package sources for this fixture |
-| `build.sh` | Compiles and runs the fixture, then records the HTML checksum |
-| `browser.js` | Uses actual Playwright/Chromium to verify that artifact and exercise JavaScript |
-| `scan.sh` | Verifies earlier markers/checksum and runs a real read-only Gitleaks workspace scan |
-| `Browser.Dockerfile` | Minimal browser-image extension; expects separately supplied pinned `playwright-core` package contents |
+```powershell
+$registry = Read-Host 'Approved HTTPS npm registry URL'
+python -B -m examples.toolchain-handoff.run --registry $registry
+```
 
-The six workload files are byte-identical to the retained source files for the
-demonstrated fixture; no workload content was changed. The
-Dockerfile only removes a run-specific ownership label from the demonstrated
-browser-image recipe; its public upstream base digest and package copy remain
-unchanged. That neutral packaging change and this README were not runtime-tested.
-No packages, generated artifacts, receipts, credentials or runtime harnesses are
-bundled.
+This creates a **new** disposable Kubernetes 1.38.0 cluster, not a connection
+to the last cluster you used. Allow time and disk space for the SDK and
+browser images. No earlier lab files, host browser, `node_modules`, NuGet
+feed or host .NET SDK are needed.
 
-## Artifact handoff
+## Follow the file
 
-1. **Build:** `build.sh` copies the three fixture inputs from `/scripts` into
-   `/workspace/src`, builds `/workspace/out/Fixture.dll`, then runs that DLL.
-   The program writes `/workspace/index.html` and `/workspace/build.marker`.
-   The script writes `/workspace/site.sha256`.
-2. **Browser:** `browser.js` reads the build marker, verifies those exact HTML
-   bytes against `site.sha256`, and serves the bytes at
-   `http://127.0.0.1:8080/` inside the Pod. Playwright checks title and DOM content
-   and clicks a button to check JavaScript execution. It writes
-   `/workspace/browser.json` and `/workspace/browser.pass`.
-3. **Scanner:** `scan.sh` reads both earlier markers, verifies `site.sha256`, and
-   runs `gitleaks dir /workspace`. The workspace is mounted **read-only** for this
-   stage. Its findings report goes to the separate writable
-   `/results/gitleaks.json`; the script requires an empty findings array.
+[run.py](run.py) creates an immutable ConfigMap from just the six fixture
+files and a Pod with a single `keeper`. The Pod declares `/workspace`,
+scratch space and `/results` up front. For each row the host sends a strategic
+patch to `pods/dynamic`, waits for that worker's **terminated** status, checks
+its exit code and logs, then removes it through the same subresource.
 
-The synthetic marker is `harmless-toolchain-fixture-v1`. The demonstrated HTML
-SHA256 was
+| Worker | What it does | Evidence |
+|---|---|---|
+| [.NET SDK 10.0.101](build.sh) | Builds the [package-free fixture](Program.cs), runs it and hashes `index.html`. | `DOTNET_BUILD_PASS` and `site.sha256` |
+| [Playwright and Chromium](browser.js) | Verifies the hash, serves those bytes on `127.0.0.1:8080` and clicks **Check**. The text must change from `Waiting` to `Browser executed JavaScript`. | `PLAYWRIGHT_BROWSER_PASS`, `browser.json` and `browser.pass` |
+| [Gitleaks 8.30.0](scan.sh) | Mounts `/workspace` **read-only**, verifies both markers and the hash, then scans the dummy files. Writes its JSON report to a separate writable `/results`. | `index.html: OK`, `[]` and `GITLEAKS_DEFENSIVE_STATIC_SCAN_PASS` |
+
+The runner checks the Pod UID, volume declarations and keeper container ID
+and restart count. After each removal it checks the desired containers **and**
+the running containers in the node runtime. Only the keeper should remain.
+It reads the saved browser receipt and scan report before tearing down the
+cluster. `Ready` alone is not a test result.
+
+In the local run, all three stages agreed on the HTML SHA-256:
 `1d7b0317d6aeda0307acb7444c9507fae3fce7cc7b33e6fcba8b7a2a044a9548`.
-These outputs are generated during execution; none are included here.
+The SDK printed a workload-verification advisory. The package-free build
+succeeded with zero warnings and errors; no workload update was needed.
 
-## Wire into a newly authorized, explicitly owned environment
+## Where the images come from
 
-This outline does not authorize creating or using a cluster. Establish a fresh
-local environment with a unique owner and dedicated kubeconfig using the lab
-guide. Never select an existing/default context or reuse historical ownership
-records. Supply that explicit kubeconfig and context for every Kubernetes
-operation. Keep credentials outside application containers.
+The [browser base](Browser.Dockerfile) supplies Chromium 143.0.7499.4, not
+the matching Node API. The runner uses `npm pack playwright-core@1.57.0
+--ignore-scripts` against the registry you supply, verifies the tarball's
+pinned SHA-512, and extracts it as `playwright-core` in a fresh build context.
+Podman copies it to `/opt/playwright-core`. No npm configuration, cache or
+credentials go into the image.
 
-- Verify actual Kubernetes client/server/kubelet **1.38.0**, relevant component
-  gates, and discovery of `pods/dynamic` before workload mutations. The observed
-  run enabled **DynamicContainers**. It used a local official-binary overlay on
-  a digest-pinned kind 1.37 node, **not an officially published kind 1.38 image**.
-- Prepare **three distinct, digest-pinned application images**. The tested
-  versions were .NET SDK **10.0.101**, Playwright core **1.57.0** with Chromium
-  **143.0.7499.4**, and Gitleaks **8.30.0**. Public upstream image families were
-  `mcr.microsoft.com/dotnet/sdk`, `mcr.microsoft.com/playwright`, and
-  `ghcr.io/gitleaks/gitleaks`. Resolve and verify immutable platform-appropriate
-  image inputs and pin the resulting custom browser image, not just its base.
-- The browser base contains browser binaries, not the required Node API package.
-  Obtain and verify **playwright-core 1.57.0** through your approved package
-  source. For the optional Dockerfile, place its extracted package contents in a
-  build-context directory named `playwright-core`; they will appear at
-  `/opt/playwright-core`. The package and build context are deliberately omitted.
-  No host installation or fallback package source is prescribed.
-- Create one keeper Pod with **all volumes predeclared**: writable workspace at
-  `/workspace`, writable scratch at `/scratch` and `/tmp`, writable scanner output
-  at `/results`, and these fixture/script files read-only at `/scripts`.
-  This predeclared `emptyDir` workspace did **not** require the separate
-  `DynamicNodeLocalEphemeralVolumes` gate; that gate was not enabled in the run.
-- Preserve the tested worker controls: UID/GID **1000**, non-root, no service
-  account token, no privilege escalation, all capabilities dropped, seccomp
-  RuntimeDefault, read-only root filesystem, and resource ceilings. Make the
-  writable volumes accessible to UID/GID1000. Set `HOME`, `TMPDIR` and
-  `DOTNET_CLI_HOME` to `/scratch`, disable .NET telemetry, and use `/workspace` as
-  the working directory. Preload pinned images and avoid worker-time pulls.
-- The tested limits were 4 CPUs / 8 GiB for the local node, 2.5 CPUs / 3 GiB for
-  the Pod, and 2 CPUs / 2 GiB per sequential worker, with smaller keeper limits.
-  Bound workspace/scratch volumes too; these values are not sizing guidance.
-- Add each application container through **`pods/dynamic`**, wait for actual
-  terminated exit-zero status and its validation output, then remove it through
-  that same subresource before adding the next:
+The [cluster helper](../lab.py) preloads the pinned Linux/amd64 images and
+the locally built browser into the exact owned node. Workers use the imported
+manifest digests and `imagePullPolicy: Never`. Node, Pod and worker limits
+are lab settings, not sizing recommendations.
 
-  | Role | Container command | Workspace access |
-  |---|---|---|
-  | .NET build | `/bin/sh /scripts/build.sh` | Read/write |
-  | Playwright browser | `node /scripts/browser.js` | Read/write |
-  | Defensive static scan | `/bin/sh /scripts/scan.sh` | Read-only |
-
-  The workers expect ordinary tool-image utilities such as `sh`, `id`,
-  `sha256sum` and `tr` where their scripts use them.
-- Verify the same Pod UID, unchanged keeper identity/restart count, unchanged
-  declared workspace, matching artifact checksum and earlier-stage markers.
-  Check workers are absent from desired containers **and no longer running** in
-  the container runtime; only the keeper should remain. Do not substitute worker
-  `exec` or replacement Pods for dynamic add/remove.
-- Collect only synthetic validation output. Use environment-specific, exact
-  ownership guards for cleanup, then verify owned resources and credentials are
-  gone without changing unrelated runtime resources. **No cleanup commands or
-  generalized destructive guard are distributed in this fixture.**
-
-## Observed result and limits
-
-One sequential demonstration passed all three stages with distinct image digests,
-exit zero, exact artifact/marker continuity, unchanged Pod/keeper/volume identity,
-and worker removal. The .NET build succeeded with zero warnings/errors, though
-the SDK emitted a workload-verification advisory. Guarded cleanup completed.
-
-An image-import canonical-name issue was repaired **before any worker admission**;
-the existing Pod was retained. Cleanup also required reconciling omitted untagged
-build intermediates. The full corrected orchestration source was **not replayed**.
-Packaging this fixture adds no new execution evidence or measurements.
-
-This is local upstream alpha evidence, not AKS/production qualification or a
-latency, throughput, CPU, cost or isolation comparison. Shared Pod networking and
-workspace require the same trust domain. Chromium used `--no-sandbox` inside the
-restricted non-root container; this is **not hostile-code isolation**. Browsing
-was Pod-loopback-only. Gitleaks performed a harmless static secret-pattern scan,
-not an external-target scan, dependency vulnerability assessment or proof of
-application safety. No malicious payloads or real secrets were planted.
+Use trusted dummy inputs only. All containers run as UID/GID 1000 with
+read-only roots, no service account token, no privilege escalation, dropped
+capabilities and runtime-default seccomp. They share Pod networking and
+scratch space. Chromium runs with `--no-sandbox`; it visits only the local
+fixture. An empty Gitleaks report means no findings on those files, not a
+security guarantee. This is a functional handoff, not a performance comparison.

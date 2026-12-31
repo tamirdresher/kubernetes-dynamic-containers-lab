@@ -1,0 +1,45 @@
+spec:
+  containers:
+    - name: checker
+      image: python:3.13.11-slim
+      workingDir: /workspace
+      command:
+        - python
+        - -u
+        - -c
+        - |
+          import time
+          from pathlib import Path
+          from urllib.request import urlopen
+          with urlopen("http://127.0.0.1:8080/", timeout=5) as page:
+              data = page.read()
+          if data != Path("index.html").read_bytes():
+              raise ValueError("Wrong build")
+          Path("checked.txt").write_bytes(data)
+          print("Verified", data.decode().strip())
+          time.sleep(600)
+      volumeMounts:
+        - name: files
+          mountPath: /workspace
+      resources:
+        requests:
+          cpu: 100m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      startupProbe:
+        exec:
+          command: ["test", "-s", "/workspace/checked.txt"]
+        periodSeconds: 1
+        failureThreshold: 30
+      readinessProbe:
+        exec:
+          command: ["python", "-c", "raise SystemExit(1)"]
+        periodSeconds: 1
+        failureThreshold: 1
